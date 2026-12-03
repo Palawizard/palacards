@@ -32,10 +32,9 @@ test("mises à jour : un message fermé se relit depuis le menu", async ({ brows
     await dialog.getByRole("button", { name: "J'ai compris" }).click();
     await expect(dialog).toHaveCount(0);
 
-    // … puis les retrouve dans « Mises à jour » (pastille « Nouveau » jusqu'à la première visite).
+    // … puis les retrouve dans « Mises à jour » (la pastille « Nouveau » de ce lien a expiré le 2026-12-01).
     const nav = page.getByRole("navigation", { name: "Menu principal" });
     const link = nav.getByRole("link", { name: /Mises à jour/ });
-    await expect(link).toContainText("Nouveau");
     await link.click();
     await expect(page).toHaveURL(/\/palacards\/nouveautes$/);
     await expect(page.getByRole("heading", { level: 1, name: "Dernières mises à jour" })).toBeVisible();
@@ -45,7 +44,6 @@ test("mises à jour : un message fermé se relit depuis le menu", async ({ brows
     await expect(top.getByRole("heading", { name: "Mise à jour de test" })).toBeVisible();
     await expect(top.getByRole("listitem")).toHaveText(["Premier changement", "Second changement"]);
     await expect(page.locator(`#maj-${older.id}`).getByRole("heading", { name: "Ancienne annonce" })).toBeVisible();
-    await expect(link).not.toContainText("Nouveau");
 
     await top.getByRole("link", { name: "Voir le boss" }).click();
     await expect(page).toHaveURL(/\/palacards\/boss$/);

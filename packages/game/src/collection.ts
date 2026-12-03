@@ -59,7 +59,12 @@ export interface FusionPlan {
  */
 export function planFusions(copies: FusionCopy[]): FusionPlan[] {
   const byCard = new Map<number, FusionCopy[]>();
-  for (const c of copies) byCard.set(c.cardId, [...(byCard.get(c.cardId) ?? []), c]);
+  // Ajout en place : recopier le groupe à chaque exemplaire devient quadratique (70 000 copies d'un article).
+  for (const c of copies) {
+    const group = byCard.get(c.cardId);
+    if (group) group.push(c);
+    else byCard.set(c.cardId, [c]);
+  }
   const plans: FusionPlan[] = [];
   for (const [cardId, group] of byCard) {
     if (group.length < 2) continue;
