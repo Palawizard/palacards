@@ -477,3 +477,30 @@ describe("filtres de stats et de niveau (suggestion n° 115)", () => {
     expect((await p.get("/collection/fusions?levels=5")).body.consumed).toBe(0);
   });
 });
+
+describe("très grosses collections (plus de 65 535 cartes)", () => {
+  it("les doublons, l'aperçu de fusion et le recyclage passent au-delà de la limite de paramètres de Postgres", async () => {
+    const p = await signUp(app);
+    const [card] = await freshCollection(p);
+    // 70 000 copies d'un même article : la liste des exemplaires libres dépasse les 65 535 paramètres d'une requête.
+    await ctx.db.execute(sql`
+      insert into card_instances (owner_id, card_id, season, rarity, atk, def, source)
+      select owner_id, card_id, season, rarity, atk, def, source
+      from card_instances, generate_series(1, 70000)
+      where id = ${card!.instanceId}
+    `);
+
+    const dups = await p.get("/collection/duplicates");
+    expect(dups.status).toBe(200);
+    expect(dups.body.instanceIds.length).toBeGreaterThanOrEqual(70000);
+
+    expect((await p.get("/collection/fusions")).status).toBe(200);
+
+    const batch = (dups.body.instanceIds as number[]).slice(0, 500);
+    const recycled = await p.post("/collection/recycle", { instanceIds: batch });
+    expect(recycled.status).toBe(200);
+    expect(recycled.body.gain).toBeGreaterThan(0);
+
+    await ctx.db.delete(ci).where(eq(ci.ownerId, p.userId));
+  }, 120_000);
+});

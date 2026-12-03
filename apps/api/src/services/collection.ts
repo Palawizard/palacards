@@ -17,6 +17,7 @@ import { badRequest, conflict, notFound } from "../errors.js";
 import { seasonTotals, selectInstances, toCardDTO } from "./cards.js";
 import {
   activeSeason,
+  chunked,
   lockPlayer,
   logMovement,
   movePw,
@@ -32,13 +33,17 @@ const c = schema.cards;
 
 /** Exemplaires demandés dans un échange en attente : ni recyclables ni fusionnables (le destinataire peut refuser l'échange). */
 export async function requestedInPendingTrades(tx: DbOrTx, ids: number[]): Promise<Set<number>> {
-  if (!ids.length) return new Set();
-  const rows = await tx
-    .select({ id: schema.tradeItems.instanceId })
-    .from(schema.tradeItems)
-    .innerJoin(schema.trades, eq(schema.trades.id, schema.tradeItems.tradeId))
-    .where(and(inArray(schema.tradeItems.instanceId, ids), eq(schema.trades.status, "pending")));
-  return new Set(rows.flatMap((r) => (r.id === null ? [] : [r.id])));
+  const out = new Set<number>();
+  // Par paquets : la liste peut couvrir toute une collection (plus de 65 535 ids, la limite de Postgres).
+  for (const chunk of chunked(ids)) {
+    const rows = await tx
+      .select({ id: schema.tradeItems.instanceId })
+      .from(schema.tradeItems)
+      .innerJoin(schema.trades, eq(schema.trades.id, schema.tradeItems.tradeId))
+      .where(and(inArray(schema.tradeItems.instanceId, chunk), eq(schema.trades.status, "pending")));
+    for (const r of rows) if (r.id !== null) out.add(r.id);
+  }
+  return out;
 }
 
 export type CollectionSort = "date" | "atk" | "def" | "views" | "rarity" | "title" | "copies" | "level";
