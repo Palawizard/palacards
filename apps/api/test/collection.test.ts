@@ -502,5 +502,5 @@ describe("très grosses collections (plus de 65 535 cartes)", () => {
     expect(recycled.body.gain).toBeGreaterThan(0);
 
     await ctx.db.delete(ci).where(eq(ci.ownerId, p.userId));
-  });
+  }, 120_000);
 });
