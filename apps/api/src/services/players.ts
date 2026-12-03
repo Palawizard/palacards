@@ -10,6 +10,19 @@ export type DbOrTx = Ctx["db"] | Tx;
 export type Player = typeof schema.players.$inferSelect;
 
 /**
+ * Ids passés au plus dans une même requête. Postgres refuse une requête de plus de 65 535 paramètres :
+ * une collection de 67 000 cartes faisait échouer « Recycler les doublons » (erreur 500, 2026-12-03).
+ */
+export const MAX_IDS_PER_QUERY = 10_000;
+
+/** Découpe une liste en paquets de `size` éléments au plus (aucun paquet pour une liste vide). */
+export function chunked<T>(items: T[], size = MAX_IDS_PER_QUERY): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+/**
  * Ordre de verrouillage des joueurs côté SQL (verrous en masse, ex. bascule de saison) : id croissant
  * octet par octet (collation "C"), identique à `lockOrder`. Jamais la collation de la base (en_US),
  * qui classe `a` < `B` alors que l'ordre des unités de code JS donne `B` < `a`.
@@ -119,16 +132,17 @@ export type CardFate = (typeof schema.CARD_FATES)[number];
  * la première chose qui leur arrive après chaque échange compte. `exceptTrade` : l'échange qui les transmet.
  */
 async function recordFate(tx: Tx, instanceIds: number[], fate: CardFate, exceptTrade?: number) {
-  await tx
-    .update(schema.tradeItems)
-    .set({ fate, fateAt: sql`now()` })
-    .where(
-      and(
-        inArray(schema.tradeItems.instanceId, instanceIds),
-        isNull(schema.tradeItems.fate),
-        exceptTrade === undefined ? undefined : ne(schema.tradeItems.tradeId, exceptTrade),
-      ),
-    );
+  for (const ids of chunked(instanceIds))
+    await tx
+      .update(schema.tradeItems)
+      .set({ fate, fateAt: sql`now()` })
+      .where(
+        and(
+          inArray(schema.tradeItems.instanceId, ids),
+          isNull(schema.tradeItems.fate),
+          exceptTrade === undefined ? undefined : ne(schema.tradeItems.tradeId, exceptTrade),
+        ),
+      );
 }
 
 /**
@@ -138,7 +152,8 @@ async function recordFate(tx: Tx, instanceIds: number[], fate: CardFate, exceptT
 export async function retireInstances(tx: Tx, instanceIds: number[], fate: Exclude<CardFate, "sold" | "traded">) {
   if (instanceIds.length === 0) return;
   await recordFate(tx, instanceIds, fate);
-  await tx.delete(schema.cardInstances).where(inArray(schema.cardInstances.id, instanceIds));
+  for (const ids of chunked(instanceIds))
+    await tx.delete(schema.cardInstances).where(inArray(schema.cardInstances.id, ids));
 }
 
 /** Donne des exemplaires à un nouveau propriétaire (vente, échange) : verrous, épingle, favori et tags remis à zéro. */
