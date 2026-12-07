@@ -197,8 +197,10 @@ describe("boutique du jour", () => {
       .where(and(eq(schema.pulls.userId, p.userId), eq(schema.pulls.cardId, cardId!)));
     expect(pull!.source).toBe("shop");
     const feed = (await p.get("/feed?kind=best")).body;
-    expect(feed.items.find((i: { card: { cardId: number } }) => i.card.cardId === cardId)).toMatchObject({
-      source: "shop",
-    });
+    // Le fil est commun à tous les joueurs de test : on cherche le tirage de ce joueur-ci.
+    const mine = feed.items.find(
+      (i: { card: { cardId: number }; user: { id: string } }) => i.card.cardId === cardId && i.user.id === p.userId,
+    );
+    expect(mine).toMatchObject({ source: "shop" });
   });
 });
