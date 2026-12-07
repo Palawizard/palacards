@@ -473,6 +473,35 @@ export default function SettingsPage() {
       </Section>
 
       <Section title="Notifications">
+        <label className="mb-3 flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-line bg-panel px-3 py-2.5">
+          <span className="min-w-0">
+            <span className="block">Afficher les notifications pop-up</span>
+            <span className="mt-0.5 block text-xs text-faint">
+              Une bulle s’affiche quelques secondes quand une notification arrive ou qu’un pote tire une Légendaire ;
+              ferme-la d’un clic sur sa croix ou d’un balayage. Décochée, plus aucune bulle ni bruitage : tout reste
+              dans l’onglet « Notifications », avec son compteur, et dans le fil.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            className="mt-1 size-4 shrink-0 accent-[var(--color-accent)]"
+            checked={me.notificationToasts}
+            onChange={(e) => {
+              const notificationToasts = e.target.checked;
+              void run(
+                () =>
+                  mutateMe(api<MeDTO>("/me/settings", { method: "PATCH", body: { notificationToasts } }), {
+                    optimisticData: (m) => (m ? { ...m, notificationToasts } : m!),
+                    revalidate: false,
+                  }),
+                notificationToasts
+                  ? "Les notifications s’afficheront de nouveau en pop-up."
+                  : "Plus de pop-up : tes notifications t’attendent dans l’onglet « Notifications ».",
+              );
+            }}
+          />
+        </label>
+        <p className="mb-2 text-sm text-muted">Notifications à recevoir :</p>
         <ul className="flex flex-col divide-y divide-line rounded-xl border border-line bg-panel">
           {(prefs.data ?? []).map((p) => (
             <li key={p.group}>

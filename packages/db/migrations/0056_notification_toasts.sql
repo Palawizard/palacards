@@ -1,0 +1,1 @@
+ALTER TABLE "players" ADD COLUMN "notification_toasts" boolean DEFAULT true NOT NULL;

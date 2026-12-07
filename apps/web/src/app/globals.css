@@ -1705,3 +1705,17 @@ button:disabled .pc-pack-foil {
     font-size: max(16px, 1em);
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Pop-up (Sonner) : entrée et sortie plus vives que ses 400 ms d'origine */
+/* (suggestion n° 138). Pas pendant un balayage, qui suit le doigt ;     */
+/* en mouvement réduit, Sonner coupe déjà toute transition.              */
+@media (prefers-reduced-motion: no-preference) {
+  html [data-sonner-toaster] [data-sonner-toast]:not([data-swiping="true"]) {
+    transition:
+      transform 250ms var(--ease-out),
+      opacity 200ms var(--ease-out),
+      height 250ms var(--ease-out),
+      box-shadow 200ms var(--ease-out);
+  }
+}
