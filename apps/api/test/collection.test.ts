@@ -396,6 +396,17 @@ describe("option « flouter les arthropodes »", () => {
   });
 });
 
+describe("option « Afficher les notifications pop-up »", () => {
+  it("est activée par défaut et se mémorise pour le joueur", async () => {
+    const p = await signUp(app);
+    expect((await p.get("/me")).body.notificationToasts).toBe(true);
+    expect((await p.patch("/me/settings", { notificationToasts: false })).body.notificationToasts).toBe(false);
+    expect((await p.get("/me")).body.notificationToasts).toBe(false);
+    expect((await p.patch("/me/settings", { notificationToasts: "non" })).status).toBe(400);
+    expect((await (await signUp(app)).get("/me")).body.notificationToasts).toBe(true);
+  });
+});
+
 describe("option « Upgrader sans animation »", () => {
   it("est désactivée par défaut et se mémorise pour le joueur", async () => {
     const p = await signUp(app);

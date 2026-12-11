@@ -138,6 +138,12 @@ const NOTIFICATION_SFX: Partial<Record<string, Sfx>> = {
 };
 
 /**
+ * Durée d'affichage des pop-up d'ambiance (notifications, gros tirages des potes), plus courte que celle
+ * de Sonner (4 s) : elles disent « il s'est passé quelque chose », le détail reste dans l'onglet.
+ */
+export const AMBIENT_TOAST_MS = 3000;
+
+/**
  * Session de jeu : profil (`/me`), connexion Socket.IO unique et mises à jour en direct
  * du solde, du stock de paquets et des compteurs de non-lus.
  */
@@ -231,9 +237,14 @@ export function GameProvider({ children }: { children: ReactNode }) {
         void mutateMe((m) => (m ? { ...m, unreadNotifications: n.unread } : m), { revalidate: false });
         const { text, href } = describe(n);
         afterQuiet(() => {
+          // Pop-up coupées dans les Paramètres : la notification reste dans l'onglet (et son compteur), sans bruit.
+          if (latestMe.current?.notificationToasts === false) return;
           const sound = NOTIFICATION_SFX[n.type];
           if (sound) play(sound);
-          toast(text, { action: { label: "Voir", onClick: () => router.push(href) } });
+          toast(text, {
+            duration: AMBIENT_TOAST_MS,
+            action: { label: "Voir", onClick: () => router.push(href) },
+          });
         });
       }),
     );
@@ -281,11 +292,14 @@ export function GameProvider({ children }: { children: ReactNode }) {
         if (item.card.rarity !== "L" && !item.card.shiny) return;
         const what = `${RARITY_LABELS[item.card.rarity]}${item.card.shiny ? " brillante" : ""}`;
         const verb = item.source === "shop" ? "a acheté en boutique" : "a tiré";
-        afterQuiet(() =>
+        afterQuiet(() => {
+          // Comme les notifications : pop-up coupées, le tirage reste visible dans le fil.
+          if (latestMe.current?.notificationToasts === false) return;
           toast(`${item.user.name} ${verb} ${item.card.title} (${what}) !`, {
+            duration: AMBIENT_TOAST_MS,
             action: { label: "Voir", onClick: () => router.push("/feed") },
-          }),
-        );
+          });
+        });
       }),
     );
     // Exposé aux composants une fois connecté ; après une coupure, on relit l'état manqué.

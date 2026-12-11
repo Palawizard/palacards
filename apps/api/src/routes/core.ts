@@ -131,6 +131,7 @@ export async function me(
     hideNudity: p.hideNudity,
     quickUpgrade: p.quickUpgrade,
     confirmRecycle: p.confirmRecycle,
+    notificationToasts: p.notificationToasts,
     publicTags: p.publicTags,
     autoRecycle: { max: p.autoRecycleMax, keepNew: p.autoRecycleKeepNew },
     wallet: wallet(p),
@@ -185,6 +186,7 @@ export function coreRoutes(api: FastifyInstance, ctx: Ctx) {
           hideNudity: z.boolean().optional(),
           quickUpgrade: z.boolean().optional(),
           confirmRecycle: z.boolean().optional(),
+          notificationToasts: z.boolean().optional(),
           publicTags: z.boolean().optional(),
         })
         .refine((b) => Object.keys(b).length > 0, "Aucun réglage à modifier"),

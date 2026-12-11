@@ -54,6 +54,8 @@ export interface MeDTO {
   quickUpgrade: boolean;
   /** Fenêtre de confirmation avant chaque recyclage, même d'une carte seule. */
   confirmRecycle: boolean;
+  /** Notifications reçues en direct affichées en pop-up (sinon seulement dans l'onglet « Notifications »). */
+  notificationToasts: boolean;
   /** Ses tags servent de filtre aux autres joueurs sur sa collection. */
   publicTags: boolean;
   /** Recyclage automatique des cartes tirées (rareté maximale, null : désactivé). */

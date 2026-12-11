@@ -227,6 +227,8 @@ export const players = pgTable(
     quickUpgrade: boolean("quick_upgrade").notNull().default(false),
     /** Fenêtre de confirmation avant chaque recyclage, même d'une carte seule (suggestion n° 127). */
     confirmRecycle: boolean("confirm_recycle").notNull().default(false),
+    /** Notifications reçues en direct affichées en pop-up (suggestion n° 138) ; coupées, elles restent dans l'onglet. */
+    notificationToasts: boolean("notification_toasts").notNull().default(true),
     /** Ses tags servent de filtre aux autres joueurs sur sa collection (profil, échanges). */
     publicTags: boolean("public_tags").notNull().default(false),
     notificationPrefs: jsonb("notification_prefs").$type<Record<string, boolean>>().notNull().default({}),
