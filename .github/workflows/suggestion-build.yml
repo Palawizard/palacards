@@ -32,7 +32,8 @@ jobs:
     outputs:
       suggestion: ${{ steps.meta.outputs.suggestion }}
       branch: ${{ steps.meta.outputs.branch }}
-      pr: ${{ steps.pr.outputs.number }}
+      pr_title: ${{ steps.prprep.outputs.title }}
+      pr_draft: ${{ steps.prprep.outputs.draft }}
       pushed: ${{ steps.push.outcome }}
       ok: ${{ steps.final.outputs.ok }}
       limit: ${{ steps.final.outputs.limit }}
@@ -99,7 +100,7 @@ jobs:
       - name: Claude code la suggestion
         id: claude
         continue-on-error: true
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1 au 2026-12-04
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -135,7 +136,7 @@ jobs:
         id: fix1
         if: steps.result.outcome == 'failure' && steps.result.outputs.repairable == 'true'
         continue-on-error: true
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1 au 2026-12-04
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -172,7 +173,7 @@ jobs:
         id: fix2
         if: steps.result2.outcome == 'failure' && steps.result2.outputs.repairable == 'true'
         continue-on-error: true
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1 au 2026-12-04
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -255,15 +256,12 @@ jobs:
           BRANCH: ${{ steps.meta.outputs.branch }}
         run: git push origin "$BRANCH"
 
-      # PR ouverte au nom de Palawi (RELEASE_TOKEN, permission Pull requests) : le commit « Squash and merge »
-      # est alors à son nom. Sans ce jeton, ou s'il est refusé, la PR est ouverte par le bot. Branche inachevée
-      # (réparations épuisées) : PR en brouillon qui garde le travail, à reprendre avec @claude ou à fermer.
-      - name: Pull request vers dev
-        id: pr
+      # La PR est ouverte par le job « pr », sur une machine neuve : RELEASE_TOKEN (jeton de Palawi) n'entre jamais
+      # dans ce job, où Claude a tourné et a pu laisser un programme, un hook git ou une config piégée (AUD-GH-03).
+      - name: Préparer la pull request
+        id: prprep
         if: steps.push.outcome == 'success'
         env:
-          GH_TOKEN: ${{ github.token }}
-          OWNER_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           BRANCH: ${{ steps.meta.outputs.branch }}
           OK: ${{ steps.final.outputs.ok }}
           TITLE: ${{ steps.final.outputs.title }}
@@ -272,9 +270,9 @@ jobs:
           ISSUE: ${{ github.event.issue.number }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
         run: |
-          draft=""
+          draft=false
           if [ "$OK" != true ]; then
-            draft="--draft"
+            draft=true
             prefix=${BRANCH%%/*}
             TITLE="$prefix: $(sed -E 's/^Suggestion n° [0-9]+ : //' <<<"$ISSUE_TITLE" | cut -c1-80) (suggestion n° $SUGGESTION)"
             {
@@ -292,18 +290,17 @@ jobs:
               echo "- ou ferme la PR pour abandonner la suggestion."
             } > .automation/pr.md
           fi
-          url=""
-          if [ -n "$OWNER_TOKEN" ]; then
-            url=$(GH_TOKEN="$OWNER_TOKEN" gh pr create $draft --base dev --head "$BRANCH" --title "$TITLE" --body-file .automation/pr.md) \
-              || echo "::warning::PR non ouverte avec RELEASE_TOKEN (permission Pull requests ?) : ouverture par le bot."
-          fi
-          [ -n "$url" ] || url=$(gh pr create $draft --base dev --head "$BRANCH" --title "$TITLE" --body-file .automation/pr.md)
-          echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
-          if [ "$OK" = true ]; then
-            gh issue comment "$ISSUE" --body "Branche prête : $url"
-          else
-            gh issue comment "$ISSUE" --body "Branche inachevée, en brouillon : $url"
-          fi
+          test -s .automation/pr.md
+          echo "draft=$draft" >> "$GITHUB_OUTPUT"
+          echo "title=$TITLE" >> "$GITHUB_OUTPUT"
+
+      - name: Description de la pull request (fichier)
+        if: steps.prprep.outcome == 'success'
+        uses: actions/upload-artifact@v6
+        with:
+          name: suggestion-pr
+          path: .automation/pr.md
+          retention-days: 7
 
       # Limite du forfait Claude (ou API saturée) : pas un échec de la suggestion. L'issue est fermée ; le service
       # de tri remet la suggestion en file et met toute la file en pause une heure.
@@ -320,7 +317,7 @@ jobs:
       # Échec sans travail à garder : l'issue est fermée ; la file attend que Palawi reconstruise ou abandonne
       # depuis la page Admin (une reconstruction ouvre une nouvelle issue).
       - name: Issue (échec sans branche)
-        if: always() && steps.final.outputs.ok == 'false' && steps.final.outputs.limit != 'true' && steps.pr.outputs.number == ''
+        if: always() && steps.final.outputs.ok == 'false' && steps.final.outputs.limit != 'true' && steps.push.outcome != 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number }}
@@ -344,6 +341,52 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Machine neuve, sans le code du dépôt : seul endroit où RELEASE_TOKEN sert dans ce workflow.
+  pr:
+    name: Pull request vers dev
+    needs: build
+    if: always() && needs.build.outputs.pushed == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+      pull-requests: write
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: suggestion-pr
+          path: ${{ runner.temp }}/pr
+      # PR ouverte au nom de Palawi (RELEASE_TOKEN, permission Pull requests) : le commit « Squash and merge »
+      # est alors à son nom. Sans ce jeton, ou s'il est refusé, la PR est ouverte par le bot. Branche inachevée
+      # (réparations épuisées) : PR en brouillon qui garde le travail, à reprendre avec @claude ou à fermer.
+      - name: Pull request vers dev
+        id: pr
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          BRANCH: ${{ needs.build.outputs.branch }}
+          TITLE: ${{ needs.build.outputs.pr_title }}
+          DRAFT: ${{ needs.build.outputs.pr_draft }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          draft=""
+          [ "$DRAFT" = true ] && draft="--draft"
+          body="$RUNNER_TEMP/pr/pr.md"
+          url=""
+          if [ -n "$OWNER_TOKEN" ]; then
+            url=$(GH_TOKEN="$OWNER_TOKEN" gh pr create -R "$GITHUB_REPOSITORY" $draft --base dev --head "$BRANCH" --title "$TITLE" --body-file "$body") \
+              || echo "::warning::PR non ouverte avec RELEASE_TOKEN (permission Pull requests ?) : ouverture par le bot."
+          fi
+          [ -n "$url" ] || url=$(gh pr create -R "$GITHUB_REPOSITORY" $draft --base dev --head "$BRANCH" --title "$TITLE" --body-file "$body")
+          echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
+          if [ "$DRAFT" != true ]; then
+            gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body "Branche prête : $url"
+          else
+            gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body "Branche inachevée, en brouillon : $url"
+          fi
+
   ci:
     name: CI de la branche
     needs: build
@@ -356,7 +399,7 @@ jobs:
 
   report:
     name: Compte rendu
-    needs: [build, ci]
+    needs: [build, ci, pr]
     if: always() && needs.build.outputs.suggestion != ''
     runs-on: ubuntu-24.04
     permissions:
@@ -378,7 +421,7 @@ jobs:
         env:
           OK: ${{ needs.build.outputs.ok }}
           CI: ${{ needs.ci.result }}
-          PR: ${{ needs.build.outputs.pr }}
+          PR: ${{ needs.pr.outputs.number }}
           LIMIT: ${{ needs.build.outputs.limit }}
           REPAIRS: ${{ needs.build.outputs.repairs }}
           ERROR: ${{ needs.build.outputs.error }}
@@ -422,13 +465,13 @@ jobs:
         if: steps.payload.outputs.fix == 'true' || (needs.build.outputs.ok == 'true' && needs.ci.result == 'failure')
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
-          PR: ${{ needs.build.outputs.pr }}
+          PR: ${{ needs.pr.outputs.number }}
         run: gh pr ready "$PR" --undo -R "$GITHUB_REPOSITORY" || echo "::warning::PR non passée en brouillon."
       - name: Réparation automatique de la CI
         if: steps.payload.outputs.fix == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ needs.build.outputs.pr }}
+          PR: ${{ needs.pr.outputs.number }}
           ATTEMPT: ${{ steps.payload.outputs.attempt }}
         run: |
           gh workflow run suggestion-followup.yml -R "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}" \
