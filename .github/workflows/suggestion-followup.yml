@@ -48,7 +48,9 @@ jobs:
       suggestion: ${{ steps.meta.outputs.suggestion }}
       branch: ${{ steps.meta.outputs.branch }}
       pr: ${{ steps.meta.outputs.pr }}
-      pushed: ${{ steps.push.outputs.pushed }}
+      start: ${{ steps.start.outputs.sha }}
+      head: ${{ steps.bundle.outputs.head }}
+      new: ${{ steps.bundle.outputs.new }}
     services:
       postgres:
         image: postgres:17.6-alpine
@@ -123,7 +125,7 @@ jobs:
       - name: Claude reprend la branche
         id: claude
         if: steps.meta.outputs.skip != 'true'
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1 au 2026-12-04
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -140,7 +142,7 @@ jobs:
             --max-turns 200
             --append-system-prompt "Tu travailles sur une branche de suggestion de PalaCards : lis puis suis .automation/skills/build-suggestion/SKILL.md (mode « suite dans la pull request »)."
             --allowedTools "Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite,Bash(pnpm:*),Bash(node:*),Bash(npx:*),Bash(git status:*),Bash(git diff:*),Bash(git add:*),Bash(git commit:*),Bash(git log:*),Bash(git show:*),Bash(git restore:*),Bash(git rm:*),Bash(git mv:*),Bash(ls:*),Bash(find:*),Bash(grep:*),Bash(rg:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(mkdir:*),Bash(sed:*),Bash(sort:*),Bash(uniq:*),Bash(cut:*),Bash(tr:*),Bash(jq:*),Bash(diff:*),Bash(echo:*),Bash(test:*),Bash(touch:*),Bash(cp:*),Bash(mv:*),Bash(rm:*),Bash(timeout:*),Bash(.automation/skills/impeccable/scripts/impeccable:*)"
-            --disallowedTools "Bash(curl:*),Bash(wget:*),Bash(gh:*),Bash(git push:*),Bash(/home/runner/work/_actions/anthropics/claude-code-action/v1/scripts/git-push.sh:*),WebFetch,WebSearch"
+            --disallowedTools "Bash(curl:*),Bash(wget:*),Bash(gh:*),Bash(git push:*),Bash(/home/runner/work/_actions/anthropics/claude-code-action/d305b0f28abc435c6c13fb5a49abec683fbfc74f/scripts/git-push.sh:*),WebFetch,WebSearch"
 
       - name: Journal de Claude
         if: always() && steps.claude.outcome != 'skipped' && steps.meta.outputs.skip != 'true'
@@ -156,16 +158,15 @@ jobs:
             exit 1
           fi
 
-      # Seul chemin vers GitHub : Claude n'a pas le droit de pousser (outils refusés ci-dessus), le workflow pousse
-      # après le contrôle du périmètre. Avec RELEASE_TOKEN, la CI de la pull request se relance sur le nouveau commit
-      # (un push du GITHUB_TOKEN ne déclenche aucun workflow) ; repli sur le GITHUB_TOKEN sinon.
-      - name: Pousser la branche
-        id: push
+      # Claude n'a pas le droit de pousser (outils refusés ci-dessus). Ses commits partent dans un lot (git bundle) ;
+      # le job « push », sur une machine neuve, refait le contrôle du périmètre et pousse avec RELEASE_TOKEN. Ce jeton
+      # (celui de Palawi) n'entre jamais dans ce job, où Claude a pu laisser un programme, un hook git ou une config
+      # piégée (AUD-GH-03).
+      - name: Lot de commits
+        id: bundle
         if: steps.meta.outputs.skip != 'true'
         env:
-          BRANCH: ${{ steps.meta.outputs.branch }}
           START: ${{ steps.start.outputs.sha }}
-          OWNER_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           # claude-code-action remet la configuration de Claude de la branche par défaut (.claude, CLAUDE.md…) dans
           # l'arbre de travail, par sécurité : ce ne sont pas des changements de Claude, on revient à la branche.
@@ -180,18 +181,22 @@ jobs:
           head=$(git rev-parse HEAD)
           if [ "$head" = "$START" ]; then
             echo "::notice::Aucun nouveau commit : la branche ne change pas."
-            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            echo "new=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git log --oneline "$START..HEAD"
-          if [ -n "$OWNER_TOKEN" ] && git -c http.https://github.com/.extraheader= \
-              push "https://x-access-token:${OWNER_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"; then
-            :
-          else
-            [ -z "$OWNER_TOKEN" ] || echo "::warning::Push refusé avec RELEASE_TOKEN : push par le bot (la CI de la PR ne se relancera pas)."
-            git push origin "HEAD:refs/heads/$BRANCH"
-          fi
-          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          mkdir -p .automation/lot
+          git bundle create .automation/lot/commits.bundle HEAD "^$START"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "new=true" >> "$GITHUB_OUTPUT"
+
+      - name: Lot de commits (fichier)
+        if: steps.bundle.outputs.new == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: suggestion-commits
+          path: .automation/lot/commits.bundle
+          retention-days: 7
 
       # Filet de sécurité : si le push échoue, le travail de Claude reste téléchargeable (patchs) pendant 7 jours.
       - name: Sauvegarde des commits non poussés
@@ -210,10 +215,58 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # Machine neuve : le dépôt vient de GitHub, les commits de Claude du lot (données, jamais exécutées).
+  push:
+    name: Pousser la branche
+    needs: followup
+    if: needs.followup.outputs.new == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      pushed: ${{ steps.push.outputs.pushed }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.followup.outputs.start }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: suggestion-commits
+          path: ${{ runner.temp }}/lot
+      - name: Pousser la branche
+        id: push
+        env:
+          BRANCH: ${{ needs.followup.outputs.branch }}
+          HEAD_SHA: ${{ needs.followup.outputs.head }}
+          GH_PUSH_TOKEN: ${{ github.token }}
+          OWNER_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          git fetch -q --no-tags "$RUNNER_TEMP/lot/commits.bundle" HEAD
+          got=$(git rev-parse FETCH_HEAD)
+          [ "$got" = "$HEAD_SHA" ] || { echo "::error::Lot inattendu ($got au lieu de $HEAD_SHA)."; exit 1; }
+          git fetch -q --no-tags origin dev
+          # Contrôle du périmètre refait ici : celui du job de Claude a tourné dans un dépôt qu'il a pu modifier.
+          bad=$(git diff --name-only "origin/dev...$got" | grep -E '^(\.github/|deploy/|docker/|\.githooks/|docker-compose[^/]*\.ya?ml$|\.env|\.claude/)' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Fichiers interdits modifiés : $bad"
+            exit 1
+          fi
+          # Avec RELEASE_TOKEN, la CI de la pull request se relance sur le nouveau commit (un push du GITHUB_TOKEN
+          # ne déclenche aucun workflow) ; repli sur le GITHUB_TOKEN sinon.
+          if [ -n "$OWNER_TOKEN" ] && git push -q "https://x-access-token:${OWNER_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$got:refs/heads/$BRANCH"; then
+            :
+          else
+            [ -z "$OWNER_TOKEN" ] || echo "::warning::Push refusé avec RELEASE_TOKEN : push par le bot (la CI de la PR ne se relancera pas)."
+            git push -q "https://x-access-token:${GH_PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$got:refs/heads/$BRANCH"
+          fi
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
   ci:
     name: CI de la branche
-    needs: followup
-    if: needs.followup.outputs.pushed == 'true'
+    needs: [followup, push]
+    if: needs.push.outputs.pushed == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
@@ -222,7 +275,7 @@ jobs:
 
   report:
     name: Compte rendu
-    needs: [followup, ci]
+    needs: [followup, push, ci]
     if: always() && needs.followup.outputs.suggestion != ''
     runs-on: ubuntu-24.04
     permissions:
@@ -237,13 +290,17 @@ jobs:
       - name: Bilan
         id: payload
         env:
-          FOLLOWUP: ${{ needs.followup.result }}
+          FOLLOWUP_RESULT: ${{ needs.followup.result }}
+          PUSH: ${{ needs.push.result }}
           CI: ${{ needs.ci.result }}
           PR: ${{ needs.followup.outputs.pr }}
-          PUSHED: ${{ needs.followup.outputs.pushed }}
+          PUSHED: ${{ needs.push.outputs.pushed }}
           ATTEMPT: ${{ inputs.attempt || '0' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # Push refusé ou en échec : la reprise compte comme échouée.
+          FOLLOWUP=$FOLLOWUP_RESULT
+          [ "$PUSH" = failure ] && FOLLOWUP=failure
           next=$(( ATTEMPT + 1 ))
           fix=false; ready=false
           if [ "$FOLLOWUP" = success ] && [ "$PUSHED" = true ] && [ "$CI" = failure ] && [ "$next" -le 2 ]; then
