@@ -45,3 +45,20 @@ rareté manque à un niveau (une Bronze sans rare, une Or sans légendaire) ou s
 déjà en vente sur ces dates.
 
 Règles de prix (doc 22 du projet Infra Palawi) : 200 PW avec assez de légendaires, sinon 150 PW ; jamais sous 150.
+
+## Rotation automatique
+
+Sans nouveauté, l'API remet d'anciens boosters et d'anciennes caisses en vente toute seule (job `offers-rotation`,
+chaque minute, `apps/api/src/services/rotation.ts`), pour qu'il y ait toujours deux boosters et deux collections
+de caisses :
+
+- un nouveau booster en vente : un seul ancien le complète ; deux nouveaux ou plus : aucun ancien, et ceux déjà
+  en rotation sont retirés tout de suite. Même règle pour les caisses, comptée en collections ;
+- un ancien revient pour deux semaines, jusqu'à un lundi 23 h 59 (heure de Paris), en commençant par le moins
+  récemment vendu ;
+- le contenu d'une ancienne collection de caisses est recalculé sur les cartes de la saison active (même règle
+  `CASE_CONTENT`) ; une collection dont un niveau perd une rareté est sautée.
+
+Créer un booster ou des caisses avec l'atelier suffit donc à reprendre la main : la rotation s'efface d'elle-même.
+Seule limite : `./run case` refuse le nom d'une collection en rotation tant qu'elle est en vente (choisir un
+autre nom).
