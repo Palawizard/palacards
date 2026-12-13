@@ -12,6 +12,7 @@ import { sweepHigherLower } from "./higher-lower.js";
 import { CARDS_PURGE_JOB, purgeOldCards, rolloverSeason, SEASON_ROLLOVER_JOB } from "./seasons.js";
 import { AUCTION_CLOSE_JOB, closeAuctionIfDue, sweepAuctions } from "./market.js";
 import { PRIVACY_PURGE_JOB, purgeExpired } from "./privacy.js";
+import { ROTATION_JOB, rotateOffers } from "./rotation.js";
 import { closeTrade, sweepTrades, TRADE_EXPIRE_JOB } from "./trades.js";
 
 /** Déclare les files pg-boss et leurs handlers (tous idempotents). */
@@ -85,4 +86,10 @@ export function registerJobs(ctx: Ctx) {
     await sweepBattles(ctx);
     await sweepHigherLower(ctx);
   });
+  // Rotation des boosters à thème et des caisses : chaque minute, pour qu'un changement de fenêtre ne laisse
+  // jamais la vitrine vide plus d'une minute. Pas en E2E : les parcours créent leurs propres boosters et caisses.
+  if (!ctx.config.GAME_TEST_MODE)
+    ctx.jobs.schedule(ROTATION_JOB, "* * * * *", async () => {
+      await rotateOffers(ctx);
+    });
 }
