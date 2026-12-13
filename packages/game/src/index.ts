@@ -25,3 +25,4 @@ export * from "./higher-lower.js";
 export * from "./image-filters.js";
 export * from "./portfolios.js";
 export * from "./cases.js";
+export * from "./rotation.js";

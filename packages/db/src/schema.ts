@@ -603,6 +603,8 @@ export const themes = pgTable(
     byRarity: jsonb("by_rarity").$type<Partial<Record<(typeof rarityEnum.enumValues)[number], number>>>(),
     /** Cartes phares (les plus rares, puis les plus lues) dans `indexedSeason`, dans l'ordre d'affichage. */
     previewIds: jsonb("preview_ids").$type<number[]>(),
+    /** Vente en cours posée par la rotation automatique (ancien booster remis en vente), pas un nouveau booster. */
+    rerun: boolean("rerun").notNull().default(false),
   },
   (t) => [
     index("themes_ends_idx").on(t.endsAt),
@@ -672,6 +674,8 @@ export const caseBoxes = pgTable(
     endsAt: tstz("ends_at").notNull(),
     createdBy: text("created_by"),
     createdAt: tstz("created_at").notNull().defaultNow(),
+    /** Créée par la rotation automatique (ancienne collection remise en vente), pas une nouvelle caisse. */
+    rerun: boolean("rerun").notNull().default(false),
   },
   (t) => [index("cases_ends_idx").on(t.endsAt), check("cases_dates_ok", sql`${t.endsAt} > ${t.startsAt}`)],
 );
